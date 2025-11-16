@@ -327,9 +327,28 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                                 column: tableEvent.column,
                                 value: tableEvent.value,
                               });
+                            } else if (tableEvent.type === 'batch_table_update') {
+                              // Batch cell updates
+                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                tableEvent.updates.forEach((update: any) => {
+                                  onTableUpdate({
+                                    rowIndex: update.rowIndex,
+                                    column: update.column,
+                                    value: update.value,
+                                  });
+                                });
+                              }
                             } else if (tableEvent.type === 'column_added') {
-                              // Column added - could trigger a re-render or update columns
-                              console.log('Column added:', tableEvent.columnName);
+                              // Column added - fetch updated table to get new column structure
+                              if (tableEvent.sessionId) {
+                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                  .then(res => res.json())
+                                  .then(data => {
+                                    // Update table with new column
+                                    onResults(data.rows, data.source || 'table', tableEvent.sessionId);
+                                  })
+                                  .catch(err => console.error('Failed to fetch updated table:', err));
+                              }
                             } else if (tableEvent.type === 'row_status') {
                               // Row status update
                               onTableUpdate({
@@ -337,6 +356,28 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                                 column: '_status',
                                 value: tableEvent.status,
                               });
+                            } else if (tableEvent.type === 'batch_status_update') {
+                              // Batch status updates
+                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                tableEvent.updates.forEach((update: any) => {
+                                  onTableUpdate({
+                                    rowIndex: update.rowIndex,
+                                    column: '_status',
+                                    value: update.status,
+                                  });
+                                });
+                              }
+                            } else if (tableEvent.type === 'rows_added') {
+                              // Rows added - fetch updated table from backend
+                              if (tableEvent.sessionId) {
+                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                  .then(res => res.json())
+                                  .then(data => {
+                                    // Update table with all rows (including new ones)
+                                    onResults(data.rows, data.source || 'table', tableEvent.sessionId);
+                                  })
+                                  .catch(err => console.error('Failed to fetch updated table:', err));
+                              }
                             }
                           } catch (parseError) {
                             // Not a table event - just regular tool output

@@ -357,6 +357,7 @@ Use this when you need to update multiple rows with data you've collected.`,
       }
 
       const successCount = updates.length - result.failedUpdates.length;
+      const successfulUpdates = updates.filter((_, idx) => !result.failedUpdates.includes(idx));
 
       let message = `Updated ${successCount} cells`;
       if (result.failedUpdates.length > 0) {
@@ -369,6 +370,7 @@ Use this when you need to update multiple rows with data you've collected.`,
           text: JSON.stringify({
             type: 'batch_table_update',
             sessionId,
+            updates: successfulUpdates,
             updatedCount: successCount,
             failedCount: result.failedUpdates.length,
           }),
@@ -407,6 +409,7 @@ Use this after processing multiple rows to update their statuses all at once.`,
       }
 
       const successCount = updates.length - result.failedUpdates.length;
+      const successfulUpdates = updates.filter((_, idx) => !result.failedUpdates.includes(idx));
 
       let message = `Updated status for ${successCount} rows`;
       if (result.failedUpdates.length > 0) {
@@ -419,6 +422,7 @@ Use this after processing multiple rows to update their statuses all at once.`,
           text: JSON.stringify({
             type: 'batch_status_update',
             sessionId,
+            updates: successfulUpdates,
             updatedCount: successCount,
             failedCount: result.failedUpdates.length,
           }),
@@ -453,12 +457,17 @@ No need to recreate the entire table - just append the new data.`,
         };
       }
 
+      const table = tableManager.getTable(sessionId);
+      const startIndex = (table?.rows.length || 0) - rows.length;
+
       return {
         content: [{
           type: 'text' as const,
           text: JSON.stringify({
             type: 'rows_added',
             sessionId,
+            rows,
+            startIndex,
             addedCount: rows.length,
           }),
         }],
