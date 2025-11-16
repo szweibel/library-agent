@@ -35,28 +35,28 @@ const Artifact: React.FC<ArtifactProps> = ({ artifact }) => {
     // Future artifact types
     case 'document':
       return (
-        <div className="flex items-center justify-center h-full text-gray-500">
+        <div className="flex items-center justify-center h-full text-muted-foreground">
           Document viewer coming soon
         </div>
       );
 
     case 'graph':
       return (
-        <div className="flex items-center justify-center h-full text-gray-500">
+        <div className="flex items-center justify-center h-full text-muted-foreground">
           Graph viewer coming soon
         </div>
       );
 
     case 'timeline':
       return (
-        <div className="flex items-center justify-center h-full text-gray-500">
+        <div className="flex items-center justify-center h-full text-muted-foreground">
           Timeline viewer coming soon
         </div>
       );
 
     case 'grid':
       return (
-        <div className="flex items-center justify-center h-full text-gray-500">
+        <div className="flex items-center justify-center h-full text-muted-foreground">
           Grid viewer coming soon
         </div>
       );

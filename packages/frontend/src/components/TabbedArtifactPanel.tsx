@@ -57,12 +57,12 @@ export default function TabbedArtifactPanel({
         className="flex flex-col h-full"
       >
         <div className="border-b border-border px-4 pt-4">
-          <TabsList className="bg-muted/50 w-full justify-start h-auto p-0 gap-1">
+          <TabsList className="bg-muted w-full justify-start h-auto p-0 gap-1">
             {tabs.map((tab) => (
               <div key={tab.id} className="relative group">
                 <TabsTrigger
                   value={tab.id}
-                  className="pr-8 data-[state=active]:bg-background"
+                  className="pr-8 data-[state=active]:bg-accent data-[state=active]:border-b-2 data-[state=active]:border-primary"
                 >
                   <span className="max-w-[150px] truncate">{tab.label}</span>
                 </TabsTrigger>
@@ -73,7 +73,7 @@ export default function TabbedArtifactPanel({
                     e.stopPropagation();
                     onTabClose(tab.id);
                   }}
-                  className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 opacity-0 group-hover:opacity-100 hover:bg-destructive/10 hover:text-destructive transition-opacity"
+                  className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 opacity-0 group-hover:opacity-100 hover:bg-destructive/20 hover:text-destructive transition-opacity"
                   title="Close tab"
                 >
                   <X className="h-3 w-3" />

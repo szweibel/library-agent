@@ -198,9 +198,9 @@ export default function TableArtifact({ results, source }: TableArtifactProps) {
               </tr>
             ))}
           </thead>
-          <tbody className="bg-white dark:bg-gray-800">
+          <tbody className="bg-background">
             {table.getRowModel().rows.map(row => (
-              <tr key={row.id} className="border-b border-gray-100 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-750 text-gray-900 dark:text-gray-100">
+              <tr key={row.id} className="border-b border-border hover:bg-muted/50 text-foreground">
                 {row.getVisibleCells().map(cell => (
                   <td key={cell.id} className="px-4 py-3">
                     {flexRender(cell.column.columnDef.cell, cell.getContext())}
