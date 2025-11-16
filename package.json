@@ -1,0 +1,32 @@
+{
+  "name": "library-agent",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI-powered library research assistant with iterative collection development",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "predev": "node scripts/kill-ports.js",
+    "dev": "concurrently -n backend,frontend -c cyan,magenta \"npm run dev:backend\" \"npm run dev:frontend\"",
+    "dev:backend": "npm run dev --workspace=backend",
+    "dev:frontend": "npm run dev --workspace=frontend",
+    "kill-ports": "node scripts/kill-ports.js",
+    "build": "npm run build --workspace=backend && npm run build --workspace=frontend",
+    "build:backend": "npm run build --workspace=backend",
+    "build:frontend": "npm run build --workspace=frontend"
+  },
+  "keywords": [
+    "library",
+    "research",
+    "ai",
+    "collection-development",
+    "claude"
+  ],
+  "author": "Stephen Zweibel",
+  "license": "MIT",
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
+}
