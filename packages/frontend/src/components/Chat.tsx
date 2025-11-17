@@ -363,7 +363,7 @@ export function Chat({ onResults, onTableUpdate, onTableTitleUpdate }: ChatProps
                             } else if (tableEvent.type === 'column_added') {
                               // Column added - fetch updated table to get new column structure
                               if (tableEvent.sessionId) {
-                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                fetch(`/api/tables/${tableEvent.sessionId}`)
                                   .then(res => res.json())
                                   .then(data => {
                                     // Update table with new column
@@ -393,7 +393,7 @@ export function Chat({ onResults, onTableUpdate, onTableTitleUpdate }: ChatProps
                             } else if (tableEvent.type === 'rows_added') {
                               // Rows added - fetch updated table from backend
                               if (tableEvent.sessionId) {
-                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                fetch(`/api/tables/${tableEvent.sessionId}`)
                                   .then(res => res.json())
                                   .then(data => {
                                     // Update table with all rows (including new ones)
@@ -405,7 +405,7 @@ export function Chat({ onResults, onTableUpdate, onTableTitleUpdate }: ChatProps
                               // Rows removed - fetch updated table from backend
                               if (tableEvent.sessionId) {
                                 console.log('[Table Event] Rows removed, fetching updated table');
-                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                fetch(`/api/tables/${tableEvent.sessionId}`)
                                   .then(res => res.json())
                                   .then(data => {
                                     // Update table with remaining rows (after removal)

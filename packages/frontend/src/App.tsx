@@ -109,7 +109,7 @@ function App() {
 
   const handleLoadTable = useCallback(async (sessionId: string, source: string) => {
     try {
-      const response = await fetch(`http://localhost:3001/api/tables/${sessionId}`);
+      const response = await fetch(`/api/tables/${sessionId}`);
       if (!response.ok) {
         console.error('Failed to load table:', response.statusText);
         return;

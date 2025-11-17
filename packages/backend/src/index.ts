@@ -102,8 +102,27 @@ app.post('/api/upload', upload.single('file'), fileUploadValidator(), async (req
 app.post('/api/chat', async (req, res) => {
   const { message, sessionId, uploadedFile } = req.body;
 
+  // Input validation
   if (!message) {
     res.status(400).json({ error: 'Message is required' });
+    return;
+  }
+
+  if (typeof message !== 'string') {
+    res.status(400).json({ error: 'Message must be a string' });
+    return;
+  }
+
+  const MAX_MESSAGE_LENGTH = 50000; // 50k characters
+  if (message.length > MAX_MESSAGE_LENGTH) {
+    res.status(400).json({
+      error: `Message too long (max ${MAX_MESSAGE_LENGTH} characters)`
+    });
+    return;
+  }
+
+  if (sessionId && typeof sessionId !== 'string') {
+    res.status(400).json({ error: 'Session ID must be a string' });
     return;
   }
 

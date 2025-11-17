@@ -188,7 +188,7 @@ export async function runLibraryAgent(
     // Higher thinking capacity for complex research tasks
     maxThinkingTokens: 10000,
     // Set cwd so agent can find .claude/skills directory
-    cwd: '/home/zweb/apps/library-agent/packages/backend',
+    cwd: process.cwd(),
     // Enable project-level skills discovery (required for .claude/skills/ to work)
     settingSources: ['local', 'user', 'project'],
     mcpServers: {

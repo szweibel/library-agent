@@ -414,7 +414,7 @@ Use this when you need to update multiple rows with data you've collected.`,
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No table exists for session ${activeTableId}. Use create_table first.`,
           }],
         };
       }
@@ -429,7 +429,7 @@ Use this when you need to update multiple rows with data you've collected.`,
 
       const event = {
         type: 'batch_table_update',
-        sessionId,
+        sessionId: activeTableId,
         updates: successfulUpdates,
         updatedCount: successCount,
         failedCount: result.failedUpdates.length,
@@ -474,7 +474,7 @@ Use this after processing multiple rows to update their statuses all at once.`,
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No table exists for session ${activeTableId}. Use create_table first.`,
           }],
         };
       }
@@ -618,7 +618,7 @@ When to update:
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No table exists for session ${activeTableId}. Use create_table first.`,
           }],
         };
       }
