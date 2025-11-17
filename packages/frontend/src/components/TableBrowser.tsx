@@ -24,7 +24,7 @@ export default function TableBrowser({ onLoadTable }: TableBrowserProps) {
   const fetchTables = async () => {
     setLoading(true);
     try {
-      const response = await fetch('http://localhost:3001/api/tables');
+      const response = await fetch('/api/tables');
       const data = await response.json();
       setTables(data.tables || []);
     } catch (error) {

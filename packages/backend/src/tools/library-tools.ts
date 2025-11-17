@@ -1,27 +1,79 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
-import { exec } from 'child_process';
-import { promisify } from 'util';
-
-const execAsync = promisify(exec);
+import { spawn } from 'child_process';
+import { logger } from '../config/logger.js';
 
 /**
  * Wrapper functions for calling Python library-tools package
- * These execute Python commands to use the library-tools API
+ * Uses spawn with JSON data passing to prevent command injection vulnerabilities
  */
 
-async function callPythonTool(command: string): Promise<string> {
-  try {
-    const { stdout, stderr } = await execAsync(command);
-    if (stderr) {
-      console.error('Python stderr:', stderr);
-    }
-    // Python library-tools return formatted strings, not JSON
-    return stdout.trim();
-  } catch (error) {
-    console.error('Python execution error:', error);
-    throw error;
-  }
+/**
+ * Safely execute Python library-tools functions via spawn
+ * @param module - Python module path (e.g., 'library_tools.openalex')
+ * @param functionName - Function name to call
+ * @param args - Arguments object to pass as JSON
+ * @returns Promise with stdout from Python
+ */
+async function callPythonTool(
+  module: string,
+  functionName: string,
+  args: Record<string, any>
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    // Create Python script that reads JSON from stdin
+    const pythonScript = `
+import sys
+import json
+import asyncio
+from ${module} import ${functionName}
+
+try:
+    args = json.load(sys.stdin)
+    result = asyncio.run(${functionName}(**args))
+    print(result)
+except Exception as e:
+    print(f"Error: {e}", file=sys.stderr)
+    sys.exit(1)
+`;
+
+    // Spawn Python process with script via -c flag (safe since script is hardcoded)
+    const pythonProcess = spawn('python3', ['-c', pythonScript]);
+
+    let stdout = '';
+    let stderr = '';
+
+    // Collect output
+    pythonProcess.stdout.on('data', (data) => {
+      stdout += data.toString();
+    });
+
+    pythonProcess.stderr.on('data', (data) => {
+      stderr += data.toString();
+    });
+
+    // Write JSON args to stdin (safe - no shell interpolation)
+    pythonProcess.stdin.write(JSON.stringify(args));
+    pythonProcess.stdin.end();
+
+    // Handle process completion
+    pythonProcess.on('close', (code) => {
+      if (code !== 0) {
+        logger.error({ stderr, code }, 'Python tool execution failed');
+        reject(new Error(`Python execution failed: ${stderr}`));
+      } else {
+        if (stderr) {
+          logger.warn({ stderr }, 'Python tool stderr output');
+        }
+        resolve(stdout.trim());
+      }
+    });
+
+    pythonProcess.on('error', (error) => {
+      logger.error({ error }, 'Failed to spawn Python process');
+      reject(error);
+    });
+  });
 }
 
 export function createLibraryTools() {
@@ -41,21 +93,19 @@ Good for discovering scholarly works and checking citation counts. Has books but
       limit: z.number().default(25).describe('Maximum number of results (default 25, max 50)'),
     }).shape,
     async (params) => {
-      const { query, year_from, open_access_only, limit } = params;
+      const args: Record<string, any> = {
+        query: params.query,
+        limit: params.limit,
+      };
 
-      const pythonCmd = `python3 -c "
-from library_tools.openalex import search_works
-import asyncio
-results = asyncio.run(search_works(
-  query='${query.replace(/'/g, "\\'")}',
-  ${year_from ? `year_from=${year_from},` : ''}
-  ${open_access_only !== undefined ? `open_access_only=${open_access_only},` : ''}
-  limit=${limit}
-))
-print(results)
-"`;
+      if (params.year_from !== undefined) {
+        args.year_from = params.year_from;
+      }
+      if (params.open_access_only !== undefined) {
+        args.open_access_only = params.open_access_only;
+      }
 
-      const results = await callPythonTool(pythonCmd);
+      const results = await callPythonTool('library_tools.openalex', 'search_works', args);
 
       return {
         content: [{
@@ -85,22 +135,18 @@ To check if library owns a specific ISBN, use field='isbn' with the ISBN as the 
       limit: z.number().default(10).describe('Maximum number of results'),
     }).shape,
     async (params) => {
-      const { query, field, operator, journals_only, limit } = params;
+      const args: Record<string, any> = {
+        query: params.query,
+        field: params.field,
+        operator: params.operator,
+        limit: params.limit,
+      };
 
-      const pythonCmd = `python3 -c "
-from library_tools.primo import search_primo
-import asyncio
-results = asyncio.run(search_primo(
-  query='${query.replace(/'/g, "\\'")}',
-  field='${field}',
-  operator='${operator}',
-  ${journals_only !== undefined ? `journals_only=${journals_only},` : ''}
-  limit=${limit}
-))
-print(results)
-"`;
+      if (params.journals_only !== undefined) {
+        args.journals_only = params.journals_only;
+      }
 
-      const results = await callPythonTool(pythonCmd);
+      const results = await callPythonTool('library_tools.primo', 'search_primo', args);
 
       return {
         content: [{
@@ -135,24 +181,26 @@ Holdings options:
       check_institutions: z.array(z.string()).optional().describe('List of institution codes to check (e.g., ["ZGM", "NYP"]). Use to check if specific institutions own items. Faster than fetch_holdings.'),
     }).shape,
     async (params) => {
-      const { query, year_from, year_to, limit, fetch_holdings, holdings_limit, check_institutions } = params;
+      const args: Record<string, any> = {
+        query: params.query,
+        limit: params.limit,
+        fetch_holdings: params.fetch_holdings,
+      };
 
-      const pythonCmd = `python3 -c "
-from library_tools.worldcat import search_worldcat_books
-import asyncio
-results = asyncio.run(search_worldcat_books(
-  query='${query.replace(/'/g, "\\'")}',
-  ${year_from ? `year_from=${year_from},` : ''}
-  ${year_to ? `year_to=${year_to},` : ''}
-  limit=${limit},
-  ${fetch_holdings ? `fetch_holdings=${fetch_holdings},` : ''}
-  ${holdings_limit !== undefined ? `holdings_limit=${holdings_limit},` : ''}
-  ${check_institutions ? `check_institutions=[${check_institutions.map(c => `'${c}'`).join(', ')}],` : ''}
-))
-print(results)
-"`;
+      if (params.year_from !== undefined) {
+        args.year_from = params.year_from;
+      }
+      if (params.year_to !== undefined) {
+        args.year_to = params.year_to;
+      }
+      if (params.holdings_limit !== undefined) {
+        args.holdings_limit = params.holdings_limit;
+      }
+      if (params.check_institutions !== undefined) {
+        args.check_institutions = params.check_institutions;
+      }
 
-      const results = await callPythonTool(pythonCmd);
+      const results = await callPythonTool('library_tools.worldcat', 'search_worldcat_books', args);
 
       return {
         content: [{
@@ -189,25 +237,33 @@ Holdings options:
       check_institutions: z.array(z.string()).optional().describe('List of institution codes to check (e.g., ["ZGM", "NYP"]). Use to check if specific institutions own this item. Faster than fetch_holdings.'),
     }).shape,
     async (params) => {
-      const { isbn, title, author, year, doi, fetch_holdings, holdings_limit, check_institutions } = params;
+      const args: Record<string, any> = {
+        fetch_holdings: params.fetch_holdings,
+      };
 
-      const pythonCmd = `python3 -c "
-from library_tools.worldcat import lookup_worldcat_isbn
-import asyncio
-result = asyncio.run(lookup_worldcat_isbn(
-  ${isbn ? `isbn='${isbn.replace(/'/g, "\\'")}',` : ''}
-  ${title ? `title='${title.replace(/'/g, "\\'")}',` : ''}
-  ${author ? `author='${author.replace(/'/g, "\\'")}',` : ''}
-  ${year ? `year=${year},` : ''}
-  ${doi ? `doi='${doi}',` : ''}
-  ${fetch_holdings ? `fetch_holdings=${fetch_holdings},` : ''}
-  ${holdings_limit !== undefined ? `holdings_limit=${holdings_limit},` : ''}
-  ${check_institutions ? `check_institutions=[${check_institutions.map(c => `'${c}'`).join(', ')}],` : ''}
-))
-print(result)
-"`;
+      if (params.isbn !== undefined) {
+        args.isbn = params.isbn;
+      }
+      if (params.title !== undefined) {
+        args.title = params.title;
+      }
+      if (params.author !== undefined) {
+        args.author = params.author;
+      }
+      if (params.year !== undefined) {
+        args.year = params.year;
+      }
+      if (params.doi !== undefined) {
+        args.doi = params.doi;
+      }
+      if (params.holdings_limit !== undefined) {
+        args.holdings_limit = params.holdings_limit;
+      }
+      if (params.check_institutions !== undefined) {
+        args.check_institutions = params.check_institutions;
+      }
 
-      const result = await callPythonTool(pythonCmd);
+      const result = await callPythonTool('library_tools.worldcat', 'lookup_worldcat_isbn', args);
 
       return {
         content: [{
