@@ -51,17 +51,52 @@ function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [tabs.length]);
 
-  const handleResults = useCallback((newResults: SearchResult[], sourceType: string, sessionId?: string) => {
+  const handleResults = useCallback((newResults: SearchResult[], sourceType: string, sessionId?: string, title?: string) => {
     if (newResults.length === 0) return;
 
-    // Create a new tab
+    // Check if a tab with this sessionId already exists
+    if (sessionId) {
+      const existingTabIndex = tabs.findIndex(tab => tab.sessionId === sessionId);
+
+      if (existingTabIndex !== -1) {
+        // Tab already exists - update it and switch to it
+        const existingTab = tabs[existingTabIndex];
+
+        setTabs(prev => prev.map((tab, idx) =>
+          idx === existingTabIndex
+            ? {
+                ...tab,
+                label: title || tab.label,  // Update title if provided
+                artifact: {
+                  type: 'table',
+                  content: newResults,
+                  metadata: {
+                    source: sourceType,
+                    title: title || tab.artifact.metadata?.title
+                  },
+                },
+                timestamp: Date.now(),
+              }
+            : tab
+        ));
+
+        setActiveTabId(existingTab.id);  // Switch to existing tab
+        setTablePanelCollapsed(false);
+        return;
+      }
+    }
+
+    // Tab doesn't exist - create new one
     const newTab: ArtifactTab = {
       id: `tab-${Date.now()}-${Math.random().toString(36).substring(7)}`,
-      label: `${sourceType || 'Results'}`,
+      label: title || sourceType || 'Results',
       artifact: {
         type: 'table',
         content: newResults,
-        metadata: { source: sourceType },
+        metadata: {
+          source: sourceType,
+          title: title
+        },
       },
       timestamp: Date.now(),
       sessionId,  // Store sessionId for re-loading
@@ -70,7 +105,7 @@ function App() {
     setTabs(prev => [...prev, newTab]);
     setActiveTabId(newTab.id);
     setTablePanelCollapsed(false);
-  }, []);
+  }, [tabs]);
 
   const handleLoadTable = useCallback(async (sessionId: string, source: string) => {
     try {
@@ -81,7 +116,7 @@ function App() {
       }
 
       const data = await response.json();
-      handleResults(data.rows, data.source || source, sessionId);
+      handleResults(data.rows, data.source || source, sessionId, data.title);
     } catch (error) {
       console.error('Error loading table:', error);
     }
@@ -127,6 +162,33 @@ function App() {
       return result;
     });
   }, [activeTabId]);
+
+  const handleTableTitleUpdate = useCallback((sessionId: string, title: string) => {
+    console.log('[App] handleTableTitleUpdate called:', { sessionId, title });
+
+    setTabs(prevTabs => {
+      return prevTabs.map(tab => {
+        // Find tab by sessionId
+        if (tab.sessionId !== sessionId) {
+          return tab;
+        }
+
+        console.log('[App] Updating title for tab', tab.id, 'from', tab.label, 'to', title);
+
+        return {
+          ...tab,
+          label: title,
+          artifact: {
+            ...tab.artifact,
+            metadata: {
+              ...tab.artifact.metadata,
+              title,
+            },
+          },
+        };
+      });
+    });
+  }, []);
 
   const handleTabChange = useCallback((tabId: string) => {
     setActiveTabId(tabId);
@@ -191,7 +253,7 @@ function App() {
             <Chat
               onResults={handleResults}
               onTableUpdate={handleTableUpdate}
-              activeTableSessionId={tabs.find(t => t.id === activeTabId)?.sessionId}
+              onTableTitleUpdate={handleTableTitleUpdate}
             />
           </Panel>
 

@@ -3,6 +3,7 @@ import { createLibraryTools } from './tools/library-tools.js';
 import { createTableTools } from './tools/table-tools.js';
 import { logger } from './config/logger.js';
 import { env } from './config/env.js';
+import { getTableStateManager } from './state/table-state.js';
 
 const BASE_SYSTEM_PROMPT = `You are a library assistant specializing in academic research materials.
 
@@ -12,9 +13,13 @@ Help librarians with collection development tasks using library databases and ta
 
 ${env.OCLC_INSTITUTION_ID ? `# Your Institution
 
-Your institution code is: ${env.OCLC_INSTITUTION_ID}
+${env.LIBRARY_NAME ? `Your library: ${env.LIBRARY_NAME} (institution code: ${env.OCLC_INSTITUTION_ID})` : `Your institution code: ${env.OCLC_INSTITUTION_ID}`}
 
-When checking if your institution holds an item in WorldCat, use \`check_institutions=["${env.OCLC_INSTITUTION_ID}"]\` to see if you already own it.
+When checking holdings:
+- WorldCat check_institutions=["${env.OCLC_INSTITUTION_ID}"] is a PRELIMINARY check
+- Primo search is the AUTHORITATIVE check (your actual catalog)
+- ALWAYS verify WorldCat results with Primo before confirming holdings
+${env.LIBRARY_NAME ? `- In responses: say "${env.LIBRARY_NAME} has it" or "the library has it" (NOT "${env.OCLC_INSTITUTION_ID} has it")` : ''}
 ` : ''}
 # Available Tools
 
@@ -25,13 +30,17 @@ When checking if your institution holds an item in WorldCat, use \`check_institu
 - **lookup_isbn**: Lookup book metadata in WorldCat. Works both ways: give ISBN → get book details, or give title/author → get ISBN. Use 'year' parameter to disambiguate between different editions. Supports institution filtering via check_institutions parameter
 
 ## Table Manipulation Tools
-- **create_table**: Initialize results table with search data
-- **update_cell**: Update specific cell (e.g., add holdings status, ISBN)
-- **add_column**: Add computed column (e.g., "Holdings", "OA Available")
-- **add_rows**: Add new rows to existing table
-- **remove_rows**: Remove rows from table by index (preserves session)
-- **set_row_status**: Mark row progress ("Checking...", "✓", "⚠")
-- **get_table_data**: Read current table state
+- **create_table**: Initialize results table with search data. ALWAYS set a task-based title. Newly created table becomes active automatically
+- **update_table_title**: Update the table title when your task/focus changes
+- **update_cell**: Update specific cell in active table (e.g., add holdings status, ISBN)
+- **add_column**: Add computed column to active table (e.g., "Holdings", "OA Available")
+- **add_rows**: Add new rows to active table
+- **remove_rows**: Remove rows from active table by index (preserves session)
+- **set_row_status**: Mark row progress in active table ("Checking...", "✓", "⚠")
+- **get_table_data**: Read current active table state
+- **switch_table**: Switch to a different table to make it active
+- **get_active_table**: Check which table is currently active
+- **list_workspace_tables**: List all tables (shows which is active)
 
 ## Other Tools
 - **WebSearch**: Find general information about publishers, reviews, etc.
@@ -70,27 +79,78 @@ When a user uploads a file, you'll receive a system message with the file path. 
 - Keep the librarian informed of progress
 - **CRITICAL**: Never fabricate ISBNs - publisher URL ISBN is the source of truth
 
+# Table Titles - Best Practices
+
+When creating or updating tables, use TASK-BASED titles that describe what you're doing, not just the data source:
+
+**GOOD titles** (descriptive, task-focused):
+- "Finding undergraduate books on climate change"
+- "Checking library holdings for faculty publications"
+- "Identifying open access alternatives for biology journals"
+- "Evaluating new acquisitions from Springer"
+
+**BAD titles** (generic, source-only):
+- "OpenAlex" (just the source)
+- "WorldCat" (just the source)
+- "Results" (too generic)
+
+**When to use create_table with a title:**
+- ALWAYS set a descriptive title when creating a table
+- Example: \`create_table(columns=["Title", "Author"], data=rows, title="Finding climate books for undergraduates")\`
+
+**When to use update_table_title:**
+- Task evolution: When you pivot from finding → checking holdings → evaluating access
+- Refinement: When user narrows focus (e.g., "climate books" → "climate books for undergraduates")
+- Major changes: After significantly filtering or transforming the dataset
+- Follow-up questions: When user asks something that changes the focus
+
+# Working with Multiple Tables
+
+You can create and manage multiple tables in a single conversation:
+
+**How it works:**
+1. **create_table(...)** creates a new table with a human-readable ID (e.g., "climate-books-1", "faculty-pubs-2")
+2. The newly created table automatically becomes the **active table**
+3. All table operations (update_cell, add_column, etc.) work on the **active table**
+4. Use **switch_table(tableId)** to make a different table active
+5. Use **list_workspace_tables()** to see all tables and which is active
+
+**Example workflow:**
+\`\`\`
+create_table(title="Finding Climate Books", ...)  → Creates "finding-climate-books-1" (now active)
+add_column(columnName="Holdings")                 → Modifies "finding-climate-books-1"
+create_table(title="Faculty Publications", ...)   → Creates "faculty-publications-2" (now active)
+add_column(columnName="Citations")                → Modifies "faculty-publications-2"
+switch_table(tableId="finding-climate-books-1")   → Back to first table (now active)
+update_cell(rowIndex=0, column="Holdings", ...)   → Modifies "finding-climate-books-1"
+\`\`\`
+
+**When to use multiple tables:**
+- Comparing different search strategies (OpenAlex vs WorldCat results)
+- Tracking different categories (books vs articles, different subjects)
+- Before/after filtering (original results vs curated list)
+- Parallel tasks (one table for finding, another for checking holdings)
+
+**Best practices:**
+- Most workflows use just one table - only create multiple when truly needed
+- Give each table a clear, descriptive title
+- Use list_workspace_tables() if you forget which tables exist
+- Use get_active_table() to check which table you're currently working on
+- Table IDs are human-readable, so you can reference them easily (e.g., "climate-books-1")
+
 Your goal is to save librarians time while ensuring data accuracy.`;
 
 /**
  * Run the library collection development agent
  * @param prompt - User's message
  * @param sessionId - Optional session ID to resume a previous conversation
- * @param activeTableSessionId - Optional table session ID from frontend (for maintaining table access on resume)
  */
 export async function runLibraryAgent(
   prompt: string,
-  sessionId?: string,
-  activeTableSessionId?: string
+  sessionId?: string
 ): Promise<AsyncIterable<any>> {
-  // Use activeTableSessionId if provided (resume case), otherwise generate new one
-  // This ensures table tools connect to the correct table across conversation resumptions
-  const tableSessionId = activeTableSessionId || sessionId || `session-${Date.now()}-${Math.random().toString(36).substring(7)}`;
-
   logger.info({
     sessionId: sessionId || 'NEW',
-    tableSessionId,
-    activeTableSessionId: activeTableSessionId || 'NONE',
     promptLength: prompt.length,
     willResume: !!sessionId,
   }, 'Initializing library agent');
@@ -98,8 +158,11 @@ export async function runLibraryAgent(
   // Create library tools
   const libraryTools = createLibraryTools();
 
-  // Create table manipulation tools (session-specific)
-  const tableTools = createTableTools(tableSessionId);
+  // Create table manipulation tools with last active table ID
+  // This ensures the agent continues working on the same table across requests
+  const tableManager = getTableStateManager();
+  const lastActiveTableId = tableManager.getLastActiveTableId();
+  const tableTools = createTableTools(lastActiveTableId);
 
   // Combine all tools
   const allTools = [...libraryTools, ...tableTools];

@@ -23,6 +23,7 @@ const envSchema = z.object({
   OCLC_CLIENT_ID: z.string().optional(),
   OCLC_CLIENT_SECRET: z.string().optional(),
   OCLC_INSTITUTION_ID: z.string().optional(),
+  LIBRARY_NAME: z.string().optional(),
 
   LIBGUIDES_SITE_ID: z.string().optional(),
   LIBGUIDES_CLIENT_ID: z.string().optional(),

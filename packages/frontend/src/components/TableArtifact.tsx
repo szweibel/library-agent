@@ -15,6 +15,7 @@ import { useState } from 'react';
 interface TableArtifactProps {
   results: any[];
   source?: string;
+  title?: string;
 }
 
 // Format header text (snake_case -> Title Case)
@@ -86,11 +87,13 @@ function generateColumns(data: any[]): ColumnDef<any>[] {
   }));
 }
 
-export default function TableArtifact({ results, source }: TableArtifactProps) {
+export default function TableArtifact({ results, source, title }: TableArtifactProps) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
 
-  const columns = useMemo(() => generateColumns(results), [results]);
+  const columns = useMemo(() => generateColumns(results), [
+    results.length > 0 ? Object.keys(results[0]).join(',') : ''
+  ]);
 
   const table = useReactTable({
     data: results,
@@ -157,7 +160,7 @@ export default function TableArtifact({ results, source }: TableArtifactProps) {
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              {source && <span className="text-blue-600 dark:text-blue-400">{formatHeader(source)}</span>} Results
+              {title || (source && `${formatHeader(source)} Results`) || 'Results'}
             </h2>
             <p className="text-sm text-gray-600 dark:text-gray-400">{results.length} items</p>
           </div>

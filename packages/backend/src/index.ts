@@ -100,7 +100,7 @@ app.post('/api/upload', upload.single('file'), fileUploadValidator(), async (req
  * Stream agent responses using Server-Sent Events
  */
 app.post('/api/chat', async (req, res) => {
-  const { message, sessionId, uploadedFile, activeTableSessionId } = req.body;
+  const { message, sessionId, uploadedFile } = req.body;
 
   if (!message) {
     res.status(400).json({ error: 'Message is required' });
@@ -112,7 +112,6 @@ app.post('/api/chat', async (req, res) => {
     sessionId: sessionId || 'NEW',
     isNewSession: !sessionId,
     hasUploadedFile: !!uploadedFile,
-    activeTableSessionId: activeTableSessionId || 'NONE',
   }, 'Received chat request');
 
   // Set up Server-Sent Events
@@ -144,32 +143,8 @@ app.post('/api/chat', async (req, res) => {
       }, 'File attachment included in prompt');
     }
 
-    // Enhance prompt with active table context
-    if (activeTableSessionId) {
-      const tableManager = getTableStateManager();
-      const table = tableManager.getTable(activeTableSessionId);
-
-      if (table) {
-        const tableContext = `\n\n[CONTEXT: User is currently viewing a table with ${table.rows.length} rows and ${table.columns.length} columns]
-Table ID: ${activeTableSessionId}
-Source: ${table.metadata.source || 'unknown'}
-Columns: ${table.columns.join(', ')}
-
-Use get_table_data() to see the full table contents, or use table manipulation tools (update_cell, add_column, etc.) to modify this table.`;
-
-        enhancedMessage = `${enhancedMessage}${tableContext}`;
-
-        logger.info({
-          activeTableSessionId,
-          rowCount: table.rows.length,
-          columnCount: table.columns.length,
-          source: table.metadata.source,
-        }, 'Active table context included in prompt');
-      }
-    }
-
-    // Pass sessionId (for conversation resume) and activeTableSessionId (for table access)
-    const stream = await runLibraryAgent(enhancedMessage, sessionId, activeTableSessionId);
+    // Pass sessionId for conversation resume
+    const stream = await runLibraryAgent(enhancedMessage, sessionId);
 
     for await (const event of stream) {
       // LOG: Every event with its type
@@ -193,6 +168,43 @@ Use get_table_data() to see the full table contents, or use table manipulation t
       const eventJson = JSON.stringify(event);
       res.write(`data: ${eventJson}\n\n`);
       logger.debug({ eventSize: eventJson.length }, '[SSE] Event sent to client');
+
+      // LOG: Detailed logging for 'user' events (frontend listens for these)
+      if (event.type === 'user' && event.message?.content) {
+        logger.info({
+          contentBlocks: event.message.content.length,
+          contentTypes: event.message.content.map((c: any) => c.type),
+        }, '[SSE] Sending user event with content blocks');
+
+        // Check if any content block is a tool_result with table events
+        for (const block of event.message.content) {
+          if (block.type === 'tool_result' && block.content) {
+            const contentArray = Array.isArray(block.content) ? block.content : [block.content];
+            logger.info({
+              toolUseId: block.tool_use_id,
+              isError: block.is_error,
+              contentItems: contentArray.length,
+            }, '[SSE] user event contains tool_result');
+
+            // Check for table events in the tool result content
+            for (const item of contentArray) {
+              if (item.type === 'text' && item.text) {
+                try {
+                  const parsed = JSON.parse(item.text);
+                  if (parsed.type && parsed.type.includes('table')) {
+                    logger.info({
+                      tableEventType: parsed.type,
+                      tableSessionId: parsed.sessionId,
+                    }, '[SSE] Found table event in user event → tool_result → text');
+                  }
+                } catch (e) {
+                  // Not JSON
+                }
+              }
+            }
+          }
+        }
+      }
 
       // Log assistant messages
       if (event.type === 'assistant') {
@@ -300,6 +312,7 @@ app.get('/api/tables', async (req, res) => {
       return {
         sessionId,
         source: table.metadata.source || 'unknown',
+        title: table.metadata.title || table.metadata.source || 'Results',
         rowCount: table.rows.length,
         columnCount: table.columns.length,
         columns: table.columns,
@@ -332,6 +345,7 @@ app.get('/api/tables/:sessionId', async (req, res) => {
     res.json({
       sessionId,
       source: table.metadata.source || 'unknown',
+      title: table.metadata.title || table.metadata.source || 'Results',
       columns: table.columns,
       rows: table.rows,
       createdAt: table.metadata.createdAt,

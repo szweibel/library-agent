@@ -10,7 +10,11 @@ const tableManager = getTableStateManager();
  * These allow the agent to work row-by-row through data
  */
 
-export function createTableTools(sessionId: string) {
+export function createTableTools(initialSessionId: string) {
+  // Mutable reference to the currently active table
+  // Can be changed by create_table (auto-switch) or switch_table (manual)
+  let activeTableId = initialSessionId;
+
   /**
    * Tool: create_table
    * Initialize a table with search results
@@ -19,19 +23,47 @@ export function createTableTools(sessionId: string) {
     'create_table',
     `Create a new results table to display search results.
 Use this after getting search results from OpenAlex, WorldCat, etc.
-The table will appear in the UI and you can then update it row-by-row.`,
+The table will appear in the UI and you can then update it row-by-row.
+
+The newly created table automatically becomes the active table for all subsequent operations.
+
+IMPORTANT: Always set a task-based title that describes what you're doing, not just the data source.
+GOOD: "Finding climate change books for undergraduates", "Checking faculty publications"
+BAD: "OpenAlex", "WorldCat", "Results"`,
     z.object({
       columns: z.array(z.string()).describe('Column names for the table'),
       data: z.array(z.record(z.any())).describe('Initial row data'),
       source: z.string().optional().describe('Data source name (e.g., "OpenAlex", "WorldCat")'),
+      title: z.string().optional().describe('Task-based title describing what you\'re doing (e.g., "Finding climate books", "Checking faculty publications")'),
     }).shape,
     async (params) => {
-      const { columns, data, source } = params;
+      const { columns, data, source, title } = params;
 
-      const table = tableManager.createTable(sessionId, columns, data, source);
+      logger.info({
+        columns: columns.length,
+        rowCount: data.length,
+        source,
+        title,
+      }, '[TABLE TOOL] create_table called');
+
+      // Create table with auto-generated ID
+      const table = tableManager.createTable(columns, data, source, title);
+
+      logger.info({
+        sessionId: table.sessionId,
+        rowCount: table.rows.length,
+        columnCount: table.columns.length,
+      }, '[TABLE TOOL] Table created with ID');
+
+      // Auto-switch to newly created table
+      activeTableId = table.sessionId;
+
+      // Persist to global state so it survives across requests
+      tableManager.setLastActiveTableId(table.sessionId);
 
       // Add workflow reminder
-      let reminder = `Table created with ${table.rows.length} rows and ${table.columns.length} columns.`;
+      let reminder = `Table "${table.sessionId}" created with ${table.rows.length} rows and ${table.columns.length} columns.`;
+      reminder += '\nThis table is now the active table for all operations.';
       reminder += '\n\nWORKFLOW TIP: Process rows iteratively to enrich the table:';
       reminder += '\n1. set_row_status(rowIndex, "Checking...") - mark row as in progress';
       reminder += '\n2. Look up missing data (search_primo, lookup_isbn, WebFetch, etc.)';
@@ -39,6 +71,18 @@ The table will appear in the UI and you can then update it row-by-row.`,
       reminder += '\n4. set_row_status(rowIndex, "✓") - mark complete';
       reminder += '\n\nFor efficiency, consider batch_update_cells() and batch_set_status() when updating many cells.';
       reminder += '\n\nThe user will see the table update in real-time.';
+
+      const tableEvent = {
+        type: 'table_created',
+        sessionId: table.sessionId,
+        rows: table.rows,
+        source: source || 'agent',
+        title: title || source || 'Results',
+      };
+
+      logger.info({
+        event: tableEvent,
+      }, '[TABLE TOOL] create_table returning table_created event');
 
       return {
         content: [
@@ -48,12 +92,7 @@ The table will appear in the UI and you can then update it row-by-row.`,
           },
           {
             type: 'text' as const,
-            text: JSON.stringify({
-              type: 'table_created',
-              sessionId,
-              rows: table.rows,
-              source: source || 'agent',
-            }),
+            text: JSON.stringify(tableEvent),
           }
         ],
       };
@@ -66,7 +105,7 @@ The table will appear in the UI and you can then update it row-by-row.`,
    */
   const updateCell = tool(
     'update_cell',
-    `Update a specific cell in the results table.
+    `Update a specific cell in the active table.
 Use this to enrich data row-by-row (e.g., add holdings status, ISBN, etc.).
 The UI will update in real-time as you modify cells.`,
     z.object({
@@ -78,18 +117,18 @@ The UI will update in real-time as you modify cells.`,
       const { rowIndex, column, value } = params;
 
       logger.info({
-        sessionId,
+        activeTableId,
         rowIndex,
         column,
         value: typeof value === 'string' ? value.substring(0, 50) : value,
       }, '[TABLE TOOL] update_cell called');
 
-      const table = tableManager.getTable(sessionId);
+      const table = tableManager.getTable(activeTableId);
       if (!table) {
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No active table. Use create_table first or switch_table to select a table.`,
           }],
         };
       }
@@ -103,11 +142,11 @@ The UI will update in real-time as you modify cells.`,
         };
       }
 
-      const success = tableManager.updateCell(sessionId, rowIndex, column, value);
+      const success = tableManager.updateCell(activeTableId, rowIndex, column, value);
 
       if (!success) {
         logger.error({
-          sessionId,
+          activeTableId,
           rowIndex,
           column,
         }, '[TABLE TOOL] update_cell FAILED');
@@ -121,7 +160,7 @@ The UI will update in real-time as you modify cells.`,
 
       const event = {
         type: 'table_update',
-        sessionId,
+        sessionId: activeTableId,
         rowIndex,
         column,
         value,
@@ -156,12 +195,12 @@ All existing rows will get the default value.`,
     async (params) => {
       const { columnName, defaultValue } = params;
 
-      const table = tableManager.getTable(sessionId);
+      const table = tableManager.getTable(activeTableId);
       if (!table) {
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No active table. Use create_table first or switch_table to select a table.`,
           }],
         };
       }
@@ -175,7 +214,7 @@ All existing rows will get the default value.`,
         };
       }
 
-      const success = tableManager.addColumn(sessionId, columnName, defaultValue ?? null);
+      const success = tableManager.addColumn(activeTableId, columnName, defaultValue ?? null);
 
       if (!success) {
         return {
@@ -191,7 +230,7 @@ All existing rows will get the default value.`,
           type: 'text' as const,
           text: JSON.stringify({
             type: 'column_added',
-            sessionId,
+            sessionId: activeTableId,
             columnName,
             defaultValue,
           }),
@@ -216,12 +255,12 @@ This helps users track which rows you're working on.`,
     async (params) => {
       const { rowIndex, status } = params;
 
-      const table = tableManager.getTable(sessionId);
+      const table = tableManager.getTable(activeTableId);
       if (!table) {
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+            text: `Error: No active table. Use create_table first or switch_table to select a table.`,
           }],
         };
       }
@@ -235,7 +274,7 @@ This helps users track which rows you're working on.`,
         };
       }
 
-      const success = tableManager.setRowStatus(sessionId, rowIndex, status);
+      const success = tableManager.setRowStatus(activeTableId, rowIndex, status);
 
       if (!success) {
         return {
@@ -251,7 +290,7 @@ This helps users track which rows you're working on.`,
           type: 'text' as const,
           text: JSON.stringify({
             type: 'row_status',
-            sessionId,
+            sessionId: activeTableId,
             rowIndex,
             status,
           }),
@@ -271,13 +310,13 @@ Use this to read data you've already collected before making decisions.
 For example, check which rows still need ISBN lookup.`,
     z.object({}).shape,
     async () => {
-      const table = tableManager.getTable(sessionId);
+      const table = tableManager.getTable(activeTableId);
 
       if (!table) {
         return {
           content: [{
             type: 'text' as const,
-            text: `No table exists for session ${sessionId}.
+            text: `No active table.
 
 TIP: If you have search results to display, use create_table() to initialize a table with the data.`,
           }],
@@ -365,11 +404,11 @@ Use this when you need to update multiple rows with data you've collected.`,
       const { updates } = params;
 
       logger.info({
-        sessionId,
+        activeTableId,
         updateCount: updates.length,
       }, '[TABLE TOOL] batch_update_cells called');
 
-      const result = tableManager.batchUpdateCells(sessionId, updates);
+      const result = tableManager.batchUpdateCells(activeTableId, updates);
 
       if (!result.success) {
         return {
@@ -429,7 +468,7 @@ Use this after processing multiple rows to update their statuses all at once.`,
     async (params) => {
       const { updates } = params;
 
-      const result = tableManager.batchSetStatus(sessionId, updates);
+      const result = tableManager.batchSetStatus(activeTableId, updates);
 
       if (!result.success) {
         return {
@@ -453,7 +492,7 @@ Use this after processing multiple rows to update their statuses all at once.`,
           type: 'text' as const,
           text: JSON.stringify({
             type: 'batch_status_update',
-            sessionId,
+            sessionId: activeTableId,
             updates: successfulUpdates,
             updatedCount: successCount,
             failedCount: result.failedUpdates.length,
@@ -478,18 +517,18 @@ No need to recreate the entire table - just append the new data.`,
     async (params) => {
       const { rows } = params;
 
-      const success = tableManager.addRows(sessionId, rows);
+      const success = tableManager.addRows(activeTableId, rows);
 
       if (!success) {
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: No table exists for session ${sessionId}. Use create_table to create a table first.`,
+            text: `Error: No active table. Use create_table to create a table first or switch_table to select a table.`,
           }],
         };
       }
 
-      const table = tableManager.getTable(sessionId);
+      const table = tableManager.getTable(activeTableId);
       const startIndex = (table?.rows.length || 0) - rows.length;
 
       return {
@@ -497,7 +536,7 @@ No need to recreate the entire table - just append the new data.`,
           type: 'text' as const,
           text: JSON.stringify({
             type: 'rows_added',
-            sessionId,
+            sessionId: activeTableId,
             rows,
             startIndex,
             addedCount: rows.length,
@@ -522,13 +561,13 @@ NEVER recreate a table just to remove rows - use this tool instead to preserve s
     async (params) => {
       const { rowIndices } = params;
 
-      const result = tableManager.removeRows(sessionId, rowIndices);
+      const result = tableManager.removeRows(activeTableId, rowIndices);
 
       if (!result.success) {
         return {
           content: [{
             type: 'text' as const,
-            text: `Error: Could not remove rows. Either no table exists for session ${sessionId}, or some indices are out of bounds. Use get_table_data() to see current table state.`,
+            text: `Error: Could not remove rows. Either no active table exists, or some indices are out of bounds. Use get_table_data() to see current table state.`,
           }],
         };
       }
@@ -538,11 +577,137 @@ NEVER recreate a table just to remove rows - use this tool instead to preserve s
           type: 'text' as const,
           text: JSON.stringify({
             type: 'rows_removed',
-            sessionId,
+            sessionId: activeTableId,
             removedIndices: rowIndices,
             removedCount: result.removedCount,
             remainingCount: result.remainingCount,
           }),
+        }],
+      };
+    }
+  );
+
+  /**
+   * Tool: update_table_title
+   * Update the title/description of the current table
+   */
+  const updateTableTitle = tool(
+    'update_table_title',
+    `Update the title of the current table to reflect the task being performed.
+Use this when the focus of your work changes (e.g., from "Finding books" to "Checking holdings").
+The title should be task-focused (what you're doing), not just the data source.
+
+Examples:
+- "Finding climate change books for undergraduate courses"
+- "Checking faculty publications from Biology department"
+- "Evaluating open access availability for course readings"
+
+When to update:
+- Task evolution (finding → checking → evaluating)
+- User refines focus (all books → undergraduate books)
+- Major changes to the dataset purpose`,
+    z.object({
+      title: z.string().describe('New task-based title for the table'),
+    }).shape,
+    async (params) => {
+      const { title } = params;
+
+      const success = tableManager.updateTableMetadata(activeTableId, { title });
+
+      if (!success) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: `Error: No table exists for session ${sessionId}. Use create_table first.`,
+          }],
+        };
+      }
+
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            type: 'table_title_updated',
+            sessionId: activeTableId,
+            title,
+          }),
+        }],
+      };
+    }
+  );
+
+  /**
+   * Tool: switch_table
+   * Switch to a different table to make it active
+   */
+  const switchTable = tool(
+    'switch_table',
+    `Switch to a different table to make it the active table for all subsequent operations.
+Use this when you need to work on a table other than the current one.
+Use list_workspace_tables to see available tables and their IDs.`,
+    z.object({
+      tableId: z.string().describe('Table ID to switch to (e.g., "climate-books-1", "faculty-pubs-2")'),
+    }).shape,
+    async (params) => {
+      const { tableId } = params;
+
+      // Validate table exists
+      const table = tableManager.getTable(tableId);
+      if (!table) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: `Error: Table "${tableId}" not found. Use list_workspace_tables to see available tables.`,
+          }],
+        };
+      }
+
+      // Switch active table
+      const previousTableId = activeTableId;
+      activeTableId = tableId;
+
+      // Persist to global state so it survives across requests
+      tableManager.setLastActiveTableId(tableId);
+
+      const tableTitle = table.metadata.title || table.metadata.source || tableId;
+      return {
+        content: [{
+          type: 'text' as const,
+          text: `Switched from "${previousTableId}" to "${tableId}" (${tableTitle}).\nAll table operations will now target "${tableId}".`,
+        }],
+      };
+    }
+  );
+
+  /**
+   * Tool: get_active_table
+   * Get information about the currently active table
+   */
+  const getActiveTable = tool(
+    'get_active_table',
+    `Get information about the currently active table.
+Use this to check which table you're currently working on.`,
+    z.object({}).shape,
+    async () => {
+      const table = tableManager.getTable(activeTableId);
+      if (!table) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: `No active table. Use create_table to create one or switch_table to select an existing table.`,
+          }],
+        };
+      }
+
+      const title = table.metadata.title || table.metadata.source || 'Untitled';
+      let summary = `Active table: "${activeTableId}" - ${title}\n`;
+      summary += `Rows: ${table.rows.length} | Columns: ${table.columns.length}\n`;
+      summary += `Columns: ${table.columns.join(', ')}`;
+
+      return {
+        content: [{
+          type: 'text' as const,
+          text: summary,
         }],
       };
     }
@@ -555,13 +720,13 @@ NEVER recreate a table just to remove rows - use this tool instead to preserve s
   const listWorkspaceTables = tool(
     'list_workspace_tables',
     `List all available tables in your workspace.
-Use this to discover what tables exist beyond the one you're currently viewing.
-Each table has a unique sessionId that you can use with get_table() to access it.`,
+The active table is marked with (active).
+Use switch_table(tableId) to switch to a different table.`,
     z.object({}).shape,
     async () => {
-      const sessions = tableManager.getSessions();
+      const tables = tableManager.getAllTables();
 
-      if (sessions.length === 0) {
+      if (tables.length === 0) {
         return {
           content: [{
             type: 'text' as const,
@@ -570,30 +735,21 @@ Each table has a unique sessionId that you can use with get_table() to access it
         };
       }
 
-      const tablesList = sessions.map(sid => {
-        const table = tableManager.getTable(sid);
-        if (!table) return null;
+      let summary = `Found ${tables.length} table(s) in workspace:\n\n`;
 
-        return {
-          sessionId: sid,
-          source: table.metadata.source || 'unknown',
-          rowCount: table.rows.length,
-          columnCount: table.columns.length,
-          columns: table.columns,
-          createdAt: table.metadata.createdAt,
-        };
-      }).filter(Boolean);
+      tables.forEach((table, i) => {
+        const isActive = table.sessionId === activeTableId;
+        const activeMarker = isActive ? ' (active)' : '';
+        const title = table.metadata.title || table.metadata.source || 'Untitled';
 
-      let summary = `Found ${tablesList.length} table(s) in workspace:\n\n`;
-
-      tablesList.forEach((t: any, i: number) => {
-        summary += `${i + 1}. ${t.source} (Session: ${t.sessionId})\n`;
-        summary += `   - ${t.rowCount} rows × ${t.columnCount} columns\n`;
-        summary += `   - Columns: ${t.columns.join(', ')}\n`;
-        summary += `   - Created: ${new Date(t.createdAt).toLocaleString()}\n\n`;
+        summary += `${i + 1}. "${table.sessionId}"${activeMarker}\n`;
+        summary += `   Title: ${title}\n`;
+        summary += `   - ${table.rows.length} rows × ${table.columns.length} columns\n`;
+        summary += `   - Columns: ${table.columns.join(', ')}\n`;
+        summary += `   - Created: ${new Date(table.metadata.createdAt).toLocaleString()}\n\n`;
       });
 
-      summary += 'Use get_table(sessionId) to access any table listed above.';
+      summary += 'Use switch_table(tableId) to switch to a different table.';
 
       return {
         content: [{
@@ -667,6 +823,9 @@ Get sessionIds from list_workspace_tables().`,
     batchSetStatus,
     addRows,
     removeRows,
+    updateTableTitle,
+    switchTable,
+    getActiveTable,
     listWorkspaceTables,
     getTableBySessionId,
   ];

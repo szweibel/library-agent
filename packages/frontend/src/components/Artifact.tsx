@@ -29,6 +29,7 @@ const Artifact: React.FC<ArtifactProps> = ({ artifact }) => {
         <TableArtifact
           results={artifact.content}
           source={artifact.metadata?.source}
+          title={artifact.metadata?.title}
         />
       );
 

@@ -4,9 +4,9 @@ import remarkGfm from 'remark-gfm';
 import { ToolExecutionCard, type ToolExecution } from './ToolExecutionCard';
 
 interface ChatProps {
-  onResults: (results: any[], source: string, sessionId?: string) => void;
+  onResults: (results: any[], source: string, sessionId?: string, title?: string) => void;
   onTableUpdate: (update: { rowIndex: number; column: string; value: any }) => void;
-  activeTableSessionId?: string;
+  onTableTitleUpdate: (sessionId: string, title: string) => void;
 }
 
 interface ContentBlock {
@@ -20,7 +20,7 @@ interface Message {
   blocks: ContentBlock[];
 }
 
-export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatProps) {
+export function Chat({ onResults, onTableUpdate, onTableTitleUpdate }: ChatProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -142,7 +142,6 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
           message: userMessage,
           sessionId,
           uploadedFile: uploadedFileData,
-          activeTableSessionId,
         }),
       });
 
@@ -328,7 +327,6 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                             // Log all table events for debugging
                             console.log('[Table Event] Found!', tableEvent.type, {
                               sessionId: tableEvent.sessionId,
-                              activeSessionId: activeTableSessionId,
                               event: tableEvent
                             });
 
@@ -336,38 +334,32 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                             if (tableEvent.type === 'table_created') {
                               console.log('[Table Event] Creating table');
                               // Initial table creation
-                              onResults(tableEvent.rows, tableEvent.source || 'search', tableEvent.sessionId);
+                              onResults(tableEvent.rows, tableEvent.source || 'search', tableEvent.sessionId, tableEvent.title);
                             } else if (tableEvent.type === 'table_update') {
-                              console.log('[Table Event] table_update - activeTableSessionId:', activeTableSessionId, 'event.sessionId:', tableEvent.sessionId);
+                              console.log('[Table Event] table_update - event.sessionId:', tableEvent.sessionId);
                               // Cell update
-                              // Check if this update is for the currently active table
-                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
-                                console.log('[Table Update] APPLYING update to row', tableEvent.rowIndex, 'column', tableEvent.column);
-                                onTableUpdate({
-                                  rowIndex: tableEvent.rowIndex,
-                                  column: tableEvent.column,
-                                  value: tableEvent.value,
-                                });
-                              } else {
-                                console.warn('[Table Event] IGNORING update for inactive table:', tableEvent.sessionId, 'active:', activeTableSessionId);
-                              }
+                              console.log('[Table Update] APPLYING update to row', tableEvent.rowIndex, 'column', tableEvent.column);
+                              onTableUpdate({
+                                rowIndex: tableEvent.rowIndex,
+                                column: tableEvent.column,
+                                value: tableEvent.value,
+                              });
                             } else if (tableEvent.type === 'batch_table_update') {
                               // Batch cell updates
-                              // Check if this update is for the currently active table
-                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
-                                if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
-                                  console.log('[Batch Update] Applying', tableEvent.updates.length, 'updates');
-                                  tableEvent.updates.forEach((update: any) => {
-                                    onTableUpdate({
-                                      rowIndex: update.rowIndex,
-                                      column: update.column,
-                                      value: update.value,
-                                    });
+                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                console.log('[Batch Update] Applying', tableEvent.updates.length, 'updates');
+                                tableEvent.updates.forEach((update: any) => {
+                                  onTableUpdate({
+                                    rowIndex: update.rowIndex,
+                                    column: update.column,
+                                    value: update.value,
                                   });
-                                }
-                              } else {
-                                console.warn('[Table Event] Ignoring batch update for inactive table:', tableEvent.sessionId);
+                                });
                               }
+                            } else if (tableEvent.type === 'table_title_updated') {
+                              // Table title updated
+                              console.log('[Table Event] Title updated:', tableEvent.title);
+                              onTableTitleUpdate(tableEvent.sessionId, tableEvent.title);
                             } else if (tableEvent.type === 'column_added') {
                               // Column added - fetch updated table to get new column structure
                               if (tableEvent.sessionId) {
@@ -375,38 +367,28 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                                   .then(res => res.json())
                                   .then(data => {
                                     // Update table with new column
-                                    onResults(data.rows, data.source || 'table', tableEvent.sessionId);
+                                    onResults(data.rows, data.source || 'table', tableEvent.sessionId, data.title);
                                   })
                                   .catch(err => console.error('Failed to fetch updated table:', err));
                               }
                             } else if (tableEvent.type === 'row_status') {
                               // Row status update
-                              // Check if this update is for the currently active table
-                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
-                                onTableUpdate({
-                                  rowIndex: tableEvent.rowIndex,
-                                  column: '_status',
-                                  value: tableEvent.status,
-                                });
-                              } else {
-                                console.warn('[Table Event] Ignoring status update for inactive table:', tableEvent.sessionId);
-                              }
+                              onTableUpdate({
+                                rowIndex: tableEvent.rowIndex,
+                                column: '_status',
+                                value: tableEvent.status,
+                              });
                             } else if (tableEvent.type === 'batch_status_update') {
                               // Batch status updates
-                              // Check if this update is for the currently active table
-                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
-                                if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
-                                  console.log('[Batch Status] Applying', tableEvent.updates.length, 'status updates');
-                                  tableEvent.updates.forEach((update: any) => {
-                                    onTableUpdate({
-                                      rowIndex: update.rowIndex,
-                                      column: '_status',
-                                      value: update.status,
-                                    });
+                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                console.log('[Batch Status] Applying', tableEvent.updates.length, 'status updates');
+                                tableEvent.updates.forEach((update: any) => {
+                                  onTableUpdate({
+                                    rowIndex: update.rowIndex,
+                                    column: '_status',
+                                    value: update.status,
                                   });
-                                }
-                              } else {
-                                console.warn('[Table Event] Ignoring batch status update for inactive table:', tableEvent.sessionId);
+                                });
                               }
                             } else if (tableEvent.type === 'rows_added') {
                               // Rows added - fetch updated table from backend

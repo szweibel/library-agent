@@ -9,6 +9,7 @@ export interface TableState {
   rows: Record<string, any>[];
   metadata: {
     source?: string;
+    title?: string;
     createdAt: string;
     lastUpdated: string;
   };
@@ -16,17 +17,39 @@ export interface TableState {
 
 class TableStateManager {
   private tables: Map<string, TableState> = new Map();
+  private tableCounter = 1;
+  private lastActiveTableId: string = 'table-0';
 
   /**
-   * Create a new table for a session
+   * Generate a human-readable table ID from title
+   * @param title - Optional table title to convert to slug
+   * @returns Table ID like "climate-books-1" or "table-1"
    */
-  createTable(sessionId: string, columns: string[], initialData: any[], source?: string): TableState {
+  private generateTableId(title?: string): string {
+    if (title) {
+      const slug = title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '')
+        .substring(0, 30);
+      return `${slug}-${this.tableCounter++}`;
+    }
+    return `table-${this.tableCounter++}`;
+  }
+
+  /**
+   * Create a new table with auto-generated ID
+   */
+  createTable(columns: string[], initialData: any[], source?: string, title?: string): TableState {
+    const sessionId = this.generateTableId(title);
+
     const table: TableState = {
       sessionId,
       columns,
       rows: initialData,
       metadata: {
         source,
+        title,
         createdAt: new Date().toISOString(),
         lastUpdated: new Date().toISOString(),
       },
@@ -187,6 +210,24 @@ class TableStateManager {
   }
 
   /**
+   * Update table metadata (title, source, etc.)
+   */
+  updateTableMetadata(sessionId: string, updates: { title?: string; source?: string }): boolean {
+    const table = this.tables.get(sessionId);
+    if (!table) return false;
+
+    if (updates.title !== undefined) {
+      table.metadata.title = updates.title;
+    }
+    if (updates.source !== undefined) {
+      table.metadata.source = updates.source;
+    }
+
+    table.metadata.lastUpdated = new Date().toISOString();
+    return true;
+  }
+
+  /**
    * Clear table for a session
    */
   clearTable(sessionId: string): boolean {
@@ -198,6 +239,27 @@ class TableStateManager {
    */
   getSessions(): string[] {
     return Array.from(this.tables.keys());
+  }
+
+  /**
+   * Get all tables
+   */
+  getAllTables(): TableState[] {
+    return Array.from(this.tables.values());
+  }
+
+  /**
+   * Get the last active table ID
+   */
+  getLastActiveTableId(): string {
+    return this.lastActiveTableId;
+  }
+
+  /**
+   * Set the last active table ID
+   */
+  setLastActiveTableId(tableId: string): void {
+    this.lastActiveTableId = tableId;
   }
 }
 
