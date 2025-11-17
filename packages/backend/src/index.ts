@@ -168,10 +168,18 @@ Use get_table_data() to see the full table contents, or use table manipulation t
       }
     }
 
-    // Only pass sessionId if client explicitly provided one (for resume)
-    const stream = await runLibraryAgent(enhancedMessage, sessionId);
+    // Pass sessionId (for conversation resume) and activeTableSessionId (for table access)
+    const stream = await runLibraryAgent(enhancedMessage, sessionId, activeTableSessionId);
 
     for await (const event of stream) {
+      // LOG: Every event with its type
+      console.log('[SSE DEBUG] Event type:', event.type, 'subtype:', event.subtype);
+      logger.debug({
+        eventType: event.type,
+        eventSubtype: event.subtype,
+        hasMessage: !!event.message,
+      }, '[SSE] Event received from Agent SDK');
+
       // Capture session ID from init event
       if (event.type === 'system' && event.subtype === 'init' && event.session_id) {
         agentSessionId = event.session_id;
@@ -182,7 +190,9 @@ Use get_table_data() to see the full table contents, or use table manipulation t
       }
 
       // Send each event to the client
-      res.write(`data: ${JSON.stringify(event)}\n\n`);
+      const eventJson = JSON.stringify(event);
+      res.write(`data: ${eventJson}\n\n`);
+      logger.debug({ eventSize: eventJson.length }, '[SSE] Event sent to client');
 
       // Log assistant messages
       if (event.type === 'assistant') {
@@ -202,13 +212,35 @@ Use get_table_data() to see the full table contents, or use table manipulation t
         }, 'Tool use started');
       }
 
-      // Log tool results
+      // Log tool results - ESPECIALLY check for table events
       if (event.type === 'tool_result') {
+        const content = event.tool_result.content;
+        const contentArray = Array.isArray(content) ? content : [content];
+
         logger.info({
           toolId: event.tool_result.tool_use_id,
           isError: event.tool_result.is_error,
+          contentBlocks: contentArray.length,
           sessionId: agentSessionId || sessionId,
         }, 'Tool result received');
+
+        // Check if any content block contains table events (JSON strings)
+        for (const block of contentArray) {
+          if (block.type === 'text' && block.text) {
+            try {
+              const parsed = JSON.parse(block.text);
+              if (parsed.type && parsed.type.includes('table')) {
+                logger.info({
+                  tableEventType: parsed.type,
+                  tableSessionId: parsed.sessionId,
+                  eventData: parsed,
+                }, '[TABLE EVENT] Found in tool result');
+              }
+            } catch (e) {
+              // Not JSON - just regular text output
+            }
+          }
+        }
       }
     }
 

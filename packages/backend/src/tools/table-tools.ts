@@ -1,6 +1,7 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { getTableStateManager } from '../state/table-state.js';
+import { logger } from '../config/logger.js';
 
 const tableManager = getTableStateManager();
 
@@ -76,6 +77,13 @@ The UI will update in real-time as you modify cells.`,
     async (params) => {
       const { rowIndex, column, value } = params;
 
+      logger.info({
+        sessionId,
+        rowIndex,
+        column,
+        value: typeof value === 'string' ? value.substring(0, 50) : value,
+      }, '[TABLE TOOL] update_cell called');
+
       const table = tableManager.getTable(sessionId);
       if (!table) {
         return {
@@ -98,6 +106,11 @@ The UI will update in real-time as you modify cells.`,
       const success = tableManager.updateCell(sessionId, rowIndex, column, value);
 
       if (!success) {
+        logger.error({
+          sessionId,
+          rowIndex,
+          column,
+        }, '[TABLE TOOL] update_cell FAILED');
         return {
           content: [{
             type: 'text' as const,
@@ -106,16 +119,22 @@ The UI will update in real-time as you modify cells.`,
         };
       }
 
+      const event = {
+        type: 'table_update',
+        sessionId,
+        rowIndex,
+        column,
+        value,
+      };
+
+      logger.info({
+        event,
+      }, '[TABLE TOOL] update_cell returning table_update event');
+
       return {
         content: [{
           type: 'text' as const,
-          text: JSON.stringify({
-            type: 'table_update',
-            sessionId,
-            rowIndex,
-            column,
-            value,
-          }),
+          text: JSON.stringify(event),
         }],
       };
     }
@@ -345,6 +364,11 @@ Use this when you need to update multiple rows with data you've collected.`,
     async (params) => {
       const { updates } = params;
 
+      logger.info({
+        sessionId,
+        updateCount: updates.length,
+      }, '[TABLE TOOL] batch_update_cells called');
+
       const result = tableManager.batchUpdateCells(sessionId, updates);
 
       if (!result.success) {
@@ -364,16 +388,24 @@ Use this when you need to update multiple rows with data you've collected.`,
         message += ` (${result.failedUpdates.length} failed due to invalid row indices)`;
       }
 
+      const event = {
+        type: 'batch_table_update',
+        sessionId,
+        updates: successfulUpdates,
+        updatedCount: successCount,
+        failedCount: result.failedUpdates.length,
+      };
+
+      logger.info({
+        event,
+        successCount,
+        failedCount: result.failedUpdates.length,
+      }, '[TABLE TOOL] batch_update_cells returning batch_table_update event');
+
       return {
         content: [{
           type: 'text' as const,
-          text: JSON.stringify({
-            type: 'batch_table_update',
-            sessionId,
-            updates: successfulUpdates,
-            updatedCount: successCount,
-            failedCount: result.failedUpdates.length,
-          }),
+          text: JSON.stringify(event),
         }],
       };
     }
@@ -469,6 +501,47 @@ No need to recreate the entire table - just append the new data.`,
             rows,
             startIndex,
             addedCount: rows.length,
+          }),
+        }],
+      };
+    }
+  );
+
+  /**
+   * Tool: remove_rows
+   * Remove rows from the table by index
+   */
+  const removeRows = tool(
+    'remove_rows',
+    `Remove rows from the table by their row indices.
+Use this to filter out unwanted items without recreating the entire table.
+NEVER recreate a table just to remove rows - use this tool instead to preserve session continuity.`,
+    z.object({
+      rowIndices: z.array(z.number()).describe('Indices of rows to remove (0-based). E.g., [0, 3, 5] removes rows at positions 0, 3, and 5.'),
+    }).shape,
+    async (params) => {
+      const { rowIndices } = params;
+
+      const result = tableManager.removeRows(sessionId, rowIndices);
+
+      if (!result.success) {
+        return {
+          content: [{
+            type: 'text' as const,
+            text: `Error: Could not remove rows. Either no table exists for session ${sessionId}, or some indices are out of bounds. Use get_table_data() to see current table state.`,
+          }],
+        };
+      }
+
+      return {
+        content: [{
+          type: 'text' as const,
+          text: JSON.stringify({
+            type: 'rows_removed',
+            sessionId,
+            removedIndices: rowIndices,
+            removedCount: result.removedCount,
+            remainingCount: result.remainingCount,
           }),
         }],
       };
@@ -593,6 +666,7 @@ Get sessionIds from list_workspace_tables().`,
     batchUpdateCells,
     batchSetStatus,
     addRows,
+    removeRows,
     listWorkspaceTables,
     getTableBySessionId,
   ];

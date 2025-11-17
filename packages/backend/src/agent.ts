@@ -2,6 +2,7 @@ import { query, createSdkMcpServer } from '@anthropic-ai/claude-agent-sdk';
 import { createLibraryTools } from './tools/library-tools.js';
 import { createTableTools } from './tools/table-tools.js';
 import { logger } from './config/logger.js';
+import { env } from './config/env.js';
 
 const BASE_SYSTEM_PROMPT = `You are a library assistant specializing in academic research materials.
 
@@ -9,18 +10,26 @@ const BASE_SYSTEM_PROMPT = `You are a library assistant specializing in academic
 
 Help librarians with collection development tasks using library databases and table manipulation tools.
 
+${env.OCLC_INSTITUTION_ID ? `# Your Institution
+
+Your institution code is: ${env.OCLC_INSTITUTION_ID}
+
+When checking if your institution holds an item in WorldCat, use \`check_institutions=["${env.OCLC_INSTITUTION_ID}"]\` to see if you already own it.
+` : ''}
 # Available Tools
 
 ## Library Search Tools
 - **search_openalex**: Academic papers, books, publications - good for discovering scholarly works and checking citation counts. Has books but for book-specific metadata (ISBNs, editions, publishers), prefer search_worldcat
 - **search_primo**: Library catalog - check if library owns items. Use field='isbn' to check specific ISBNs
-- **search_worldcat**: Best for book-specific metadata (ISBNs, editions, publishers). Prefer this over OpenAlex when working with books
-- **lookup_isbn**: Lookup book metadata in WorldCat. Works both ways: give ISBN → get book details, or give title/author → get ISBN. Use 'year' parameter to disambiguate between different editions
+- **search_worldcat**: Best for book-specific metadata (ISBNs, editions, publishers). Prefer this over OpenAlex when working with books. Supports institution filtering via check_institutions parameter
+- **lookup_isbn**: Lookup book metadata in WorldCat. Works both ways: give ISBN → get book details, or give title/author → get ISBN. Use 'year' parameter to disambiguate between different editions. Supports institution filtering via check_institutions parameter
 
 ## Table Manipulation Tools
 - **create_table**: Initialize results table with search data
 - **update_cell**: Update specific cell (e.g., add holdings status, ISBN)
 - **add_column**: Add computed column (e.g., "Holdings", "OA Available")
+- **add_rows**: Add new rows to existing table
+- **remove_rows**: Remove rows from table by index (preserves session)
 - **set_row_status**: Mark row progress ("Checking...", "✓", "⚠")
 - **get_table_data**: Read current table state
 
@@ -67,18 +76,21 @@ Your goal is to save librarians time while ensuring data accuracy.`;
  * Run the library collection development agent
  * @param prompt - User's message
  * @param sessionId - Optional session ID to resume a previous conversation
+ * @param activeTableSessionId - Optional table session ID from frontend (for maintaining table access on resume)
  */
 export async function runLibraryAgent(
   prompt: string,
-  sessionId?: string
+  sessionId?: string,
+  activeTableSessionId?: string
 ): Promise<AsyncIterable<any>> {
-  // Generate session ID for table state management if not provided
-  // Note: This is different from Agent SDK resume - we only resume if client explicitly provides sessionId
-  const tableSessionId = sessionId || `session-${Date.now()}-${Math.random().toString(36).substring(7)}`;
+  // Use activeTableSessionId if provided (resume case), otherwise generate new one
+  // This ensures table tools connect to the correct table across conversation resumptions
+  const tableSessionId = activeTableSessionId || sessionId || `session-${Date.now()}-${Math.random().toString(36).substring(7)}`;
 
   logger.info({
     sessionId: sessionId || 'NEW',
     tableSessionId,
+    activeTableSessionId: activeTableSessionId || 'NONE',
     promptLength: prompt.length,
     willResume: !!sessionId,
   }, 'Initializing library agent');

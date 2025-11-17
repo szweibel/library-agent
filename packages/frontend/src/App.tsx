@@ -88,17 +88,30 @@ function App() {
   }, [handleResults]);
 
   const handleTableUpdate = useCallback((update: TableUpdate) => {
+    console.log('[App] handleTableUpdate called:', update, 'activeTabId:', activeTabId);
+
     setTabs(prevTabs => {
-      return prevTabs.map(tab => {
+      console.log('[App] Current tabs:', prevTabs.length, 'activeTabId:', activeTabId);
+
+      const result = prevTabs.map(tab => {
         // Only update the active tab
-        if (tab.id !== activeTabId) return tab;
+        if (tab.id !== activeTabId) {
+          console.log('[App] Skipping tab', tab.id, '(not active)');
+          return tab;
+        }
+
+        console.log('[App] Updating active tab', tab.id, 'row', update.rowIndex, 'column', update.column);
 
         const updatedContent = [...tab.artifact.content];
         if (updatedContent[update.rowIndex]) {
+          console.log('[App] Before update:', updatedContent[update.rowIndex][update.column]);
           updatedContent[update.rowIndex] = {
             ...updatedContent[update.rowIndex],
             [update.column]: update.value,
           };
+          console.log('[App] After update:', updatedContent[update.rowIndex][update.column]);
+        } else {
+          console.error('[App] Row index out of bounds:', update.rowIndex, 'table has', updatedContent.length, 'rows');
         }
 
         return {
@@ -109,6 +122,9 @@ function App() {
           },
         };
       });
+
+      console.log('[App] State update complete');
+      return result;
     });
   }, [activeTabId]);
 

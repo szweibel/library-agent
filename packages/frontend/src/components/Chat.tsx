@@ -162,6 +162,7 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
         if (done) break;
 
         const chunk = decoder.decode(value);
+        console.log('[SSE] Received chunk:', chunk.substring(0, 200));
         const lines = chunk.split('\n');
 
         for (const line of lines) {
@@ -169,11 +170,13 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
             const data = line.slice(6);
 
             if (data === '[DONE]') {
+              console.log('[SSE] Stream complete');
               break;
             }
 
             try {
               const event = JSON.parse(data);
+              console.log('[SSE] Parsed event:', event.type, event.subtype || '');
 
               // Handle session initialization from Agent SDK
               // Agent SDK sends: { type: 'system', subtype: 'init', session_id: 'xxx' }
@@ -270,8 +273,12 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
 
               // Handle user events (tool results)
               if (event.type === 'user' && event.message?.content) {
+                console.log('[SSE] User event (tool_result) with', event.message.content.length, 'blocks');
+
                 for (const block of event.message.content) {
                   if (block.type === 'tool_result') {
+                    console.log('[Tool Result] tool_use_id:', block.tool_use_id, 'is_error:', block.is_error);
+
                     // Match tool result with tool_use by ID
                     const toolIndex = currentToolsGroup.findIndex(t => t.id === block.tool_use_id);
                     if (toolIndex !== -1) {
@@ -309,6 +316,8 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                         ? block.content
                         : [block.content];
 
+                      console.log('[Tool Result] Processing', contentItems.length, 'content items');
+
                       for (const item of contentItems) {
                         const result = item?.text;
                         if (result) {
@@ -316,27 +325,48 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                           try {
                             const tableEvent = JSON.parse(result);
 
+                            // Log all table events for debugging
+                            console.log('[Table Event] Found!', tableEvent.type, {
+                              sessionId: tableEvent.sessionId,
+                              activeSessionId: activeTableSessionId,
+                              event: tableEvent
+                            });
+
                             // Handle different table event types
                             if (tableEvent.type === 'table_created') {
+                              console.log('[Table Event] Creating table');
                               // Initial table creation
                               onResults(tableEvent.rows, tableEvent.source || 'search', tableEvent.sessionId);
                             } else if (tableEvent.type === 'table_update') {
+                              console.log('[Table Event] table_update - activeTableSessionId:', activeTableSessionId, 'event.sessionId:', tableEvent.sessionId);
                               // Cell update
-                              onTableUpdate({
-                                rowIndex: tableEvent.rowIndex,
-                                column: tableEvent.column,
-                                value: tableEvent.value,
-                              });
+                              // Check if this update is for the currently active table
+                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
+                                console.log('[Table Update] APPLYING update to row', tableEvent.rowIndex, 'column', tableEvent.column);
+                                onTableUpdate({
+                                  rowIndex: tableEvent.rowIndex,
+                                  column: tableEvent.column,
+                                  value: tableEvent.value,
+                                });
+                              } else {
+                                console.warn('[Table Event] IGNORING update for inactive table:', tableEvent.sessionId, 'active:', activeTableSessionId);
+                              }
                             } else if (tableEvent.type === 'batch_table_update') {
                               // Batch cell updates
-                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
-                                tableEvent.updates.forEach((update: any) => {
-                                  onTableUpdate({
-                                    rowIndex: update.rowIndex,
-                                    column: update.column,
-                                    value: update.value,
+                              // Check if this update is for the currently active table
+                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
+                                if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                  console.log('[Batch Update] Applying', tableEvent.updates.length, 'updates');
+                                  tableEvent.updates.forEach((update: any) => {
+                                    onTableUpdate({
+                                      rowIndex: update.rowIndex,
+                                      column: update.column,
+                                      value: update.value,
+                                    });
                                   });
-                                });
+                                }
+                              } else {
+                                console.warn('[Table Event] Ignoring batch update for inactive table:', tableEvent.sessionId);
                               }
                             } else if (tableEvent.type === 'column_added') {
                               // Column added - fetch updated table to get new column structure
@@ -351,21 +381,32 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                               }
                             } else if (tableEvent.type === 'row_status') {
                               // Row status update
-                              onTableUpdate({
-                                rowIndex: tableEvent.rowIndex,
-                                column: '_status',
-                                value: tableEvent.status,
-                              });
+                              // Check if this update is for the currently active table
+                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
+                                onTableUpdate({
+                                  rowIndex: tableEvent.rowIndex,
+                                  column: '_status',
+                                  value: tableEvent.status,
+                                });
+                              } else {
+                                console.warn('[Table Event] Ignoring status update for inactive table:', tableEvent.sessionId);
+                              }
                             } else if (tableEvent.type === 'batch_status_update') {
                               // Batch status updates
-                              if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
-                                tableEvent.updates.forEach((update: any) => {
-                                  onTableUpdate({
-                                    rowIndex: update.rowIndex,
-                                    column: '_status',
-                                    value: update.status,
+                              // Check if this update is for the currently active table
+                              if (!activeTableSessionId || tableEvent.sessionId === activeTableSessionId) {
+                                if (tableEvent.updates && Array.isArray(tableEvent.updates)) {
+                                  console.log('[Batch Status] Applying', tableEvent.updates.length, 'status updates');
+                                  tableEvent.updates.forEach((update: any) => {
+                                    onTableUpdate({
+                                      rowIndex: update.rowIndex,
+                                      column: '_status',
+                                      value: update.status,
+                                    });
                                   });
-                                });
+                                }
+                              } else {
+                                console.warn('[Table Event] Ignoring batch status update for inactive table:', tableEvent.sessionId);
                               }
                             } else if (tableEvent.type === 'rows_added') {
                               // Rows added - fetch updated table from backend
@@ -378,10 +419,23 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                                   })
                                   .catch(err => console.error('Failed to fetch updated table:', err));
                               }
+                            } else if (tableEvent.type === 'rows_removed') {
+                              // Rows removed - fetch updated table from backend
+                              if (tableEvent.sessionId) {
+                                console.log('[Table Event] Rows removed, fetching updated table');
+                                fetch(`http://localhost:3001/api/tables/${tableEvent.sessionId}`)
+                                  .then(res => res.json())
+                                  .then(data => {
+                                    // Update table with remaining rows (after removal)
+                                    onResults(data.rows, data.source || 'table', tableEvent.sessionId);
+                                  })
+                                  .catch(err => console.error('Failed to fetch updated table:', err));
+                              }
                             }
                           } catch (parseError) {
-                            // Not a table event - just regular tool output
-                            // Agent must explicitly use create_table tool to populate the table
+                            // Not a table event - just regular tool output (non-JSON text)
+                            // This is normal for tools that return plain text responses
+                            console.log('[Tool Result] Not JSON (normal):', result.substring(0, 100));
                           }
                         }
                       }
@@ -416,7 +470,7 @@ export function Chat({ onResults, onTableUpdate, activeTableSessionId }: ChatPro
                 });
               }
             } catch (e) {
-              console.error('Error parsing SSE data:', e);
+              console.error('[SSE] Error parsing event data:', e, 'Data:', data.substring(0, 100));
             }
           }
         }

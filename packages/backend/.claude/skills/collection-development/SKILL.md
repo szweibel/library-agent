@@ -24,6 +24,12 @@ Help librarians discover, evaluate, and acquire scholarly materials for their li
 
 **Rule of thumb:** If you're about to present 3+ items in a list, create a table instead.
 
+## Modifying Tables
+
+**To add items:** Use `add_rows()`
+**To remove items:** Use `remove_rows(rowIndices=[0, 3, 5])`
+**NEVER recreate a table just to filter items** - this breaks session continuity and loses work.
+
 ## Two Core Workflows
 
 ### Workflow 1: Search Results Enrichment
@@ -106,6 +112,12 @@ For each row:
 - Conference proceedings chapters cannot be ordered individually
 - Ebook vs hardcover ISBN is acceptable (either format works)
 - Verify ISBNs actually exist before recommending acquisition
+
+## Primo Holdings Interpretation
+
+**If Primo shows "chapters" or "sections" available: mark as "Not owned"**
+
+This is due to federated catalog behavior - "chapters available" means the library does NOT have the full book.
 
 ## Citation Formatting
 

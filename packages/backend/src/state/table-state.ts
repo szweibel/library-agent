@@ -158,6 +158,35 @@ class TableStateManager {
   }
 
   /**
+   * Remove rows from existing table by indices
+   */
+  removeRows(sessionId: string, rowIndices: number[]): { success: boolean; removedCount: number; remainingCount: number } {
+    const table = this.tables.get(sessionId);
+    if (!table) return { success: false, removedCount: 0, remainingCount: 0 };
+
+    // Sort indices in descending order to avoid index shifting issues
+    const sortedIndices = [...rowIndices].sort((a, b) => b - a);
+
+    // Validate all indices are within bounds
+    const invalidIndices = sortedIndices.filter(idx => idx < 0 || idx >= table.rows.length);
+    if (invalidIndices.length > 0) {
+      return { success: false, removedCount: 0, remainingCount: table.rows.length };
+    }
+
+    // Remove rows from highest index to lowest
+    sortedIndices.forEach(idx => {
+      table.rows.splice(idx, 1);
+    });
+
+    table.metadata.lastUpdated = new Date().toISOString();
+    return {
+      success: true,
+      removedCount: rowIndices.length,
+      remainingCount: table.rows.length
+    };
+  }
+
+  /**
    * Clear table for a session
    */
   clearTable(sessionId: string): boolean {
